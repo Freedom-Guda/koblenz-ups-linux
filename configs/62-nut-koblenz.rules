@@ -1,0 +1,3 @@
+# Koblenz UPS — VID 0000 PID 0003 reports as low-speed HID device, NUT uses nutdrv_qx krauler subdriver
+SUBSYSTEM=="usb", ATTR{idVendor}=="0000", ATTR{idProduct}=="0003", MODE="0664", GROUP="nut"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0000", ATTRS{idProduct}=="0003", MODE="0664", GROUP="nut"

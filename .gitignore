@@ -1,0 +1,21 @@
+# OS / editor
+.DS_Store
+*.swp
+*~
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Captures might be large — don't commit until reviewed
+# (delete this line if you want pcapng tracked)
+evidence/captures/*.pcapng
+evidence/captures/*.pcap
+
+# Build artifacts (none yet, future-proofing)
+build/
+dist/
+*.egg-info/

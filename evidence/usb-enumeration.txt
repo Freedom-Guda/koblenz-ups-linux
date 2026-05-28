@@ -1,0 +1,81 @@
+Koblenz 15007 USB/R — USB enumeration evidence
+Captured 2026-05-27 on Ubuntu 24.04, kernel 6.8.0-117-generic
+
+================================================================
+lsusb (after kernel re-enumeration)
+================================================================
+Bus 001 Device 018: ID 0000:0003 Koblenz Electric Koblenz UPS
+
+================================================================
+dmesg (relevant lines from device enumeration)
+================================================================
+usb 1-1.1: new low-speed USB device number 11 using xhci_hcd
+usb 1-1.1: New USB device found, idVendor=0000, idProduct=0003, bcdDevice= 1.21
+usb 1-1.1: New USB device strings: Mfr=1, Product=2, SerialNumber=6
+usb 1-1.1: Product: Koblenz UPS
+usb 1-1.1: Manufacturer: Koblenz Electric
+hid-generic 0003:0000:0003.000B: hiddev3,hidraw6: USB HID v1.00 Device [Koblenz Electric Koblenz UPS] on usb-0000:00:14.0-1.1/input0
+
+Note: VID 0000 is technically invalid per the USB spec — Koblenz shipped it anyway.
+
+================================================================
+/sys/class/hidraw/hidraw6/device/uevent
+================================================================
+HID_ID=0003:00000000:00000003
+HID_NAME=Koblenz Electric Koblenz UPS
+
+================================================================
+HID Report Descriptor (usbhid-dump output)
+================================================================
+001:018:000:DESCRIPTOR
+ 06 A0 FF 09 01 A1 01 09 02 A1 00 06 A1 FF 09 03
+ 09 04 15 80 25 7F 35 00 45 FF 75 08 95 08 81 02
+ 09 05 09 06 15 80 25 7F 35 00 45 FF 75 08 95 05
+ 91 02 C0 C0
+
+Decoded:
+  Global Usage Page    0xFFA0    ← vendor-defined (NOT 0x84 HID-PDC)
+  Local  Usage         0x01      (vendor)
+  Main   Collection    Application
+  Local  Usage         0x02      (vendor)
+  Main   Collection    Physical
+  Global Usage Page    0xFFA1    ← vendor-defined
+  Local  Usage         0x03      (vendor)
+  Local  Usage         0x04      (vendor)
+  Global Logical Min   -128
+  Global Logical Max   127
+  Global Physical Min  0
+  Global Physical Max  255
+  Global Report Size   8 bits
+  Global Report Count  8         ← 8-byte INPUT report
+  Main   Input         (data, var, abs)
+  Local  Usage         0x05      (vendor)
+  Local  Usage         0x06      (vendor)
+  ... (same min/max/size as above)
+  Global Report Count  5         ← 5-byte OUTPUT report
+  Main   Output        (data, var, abs)
+  Main   End Collection
+  Main   End Collection
+
+================================================================
+USB Device Descriptor (lsusb -v)
+================================================================
+        HID Device Descriptor:
+          bLength                 9
+          bDescriptorType        33
+          bcdHID               1.00
+          bCountryCode            0 Not supported
+          bNumDescriptors         1
+          bDescriptorType        34 Report
+          wDescriptorLength      52
+
+================================================================
+USB flapping (early on — stabilized after cable seated)
+================================================================
+Within the first ~45s of plugging in, observed:
+  - 5x USB disconnect/reconnect cycles on hub port 1-1.1
+  - 1x "device not accepting address, error -71"
+After cable was fully seated, no further disconnects observed (10+ min stable).
+If flapping resumes under load, try:
+  - direct laptop USB port (skip the hub)
+  - different USB cable (some "USB" cables are charge-only)
