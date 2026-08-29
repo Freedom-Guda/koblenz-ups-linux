@@ -1,0 +1,31 @@
+# 60 s poll of opcode 0x01 — 2026-08-29, UPS on mains, light load
+# Command: evidence/captures/poll-cmd01.py 60 01
+# Poll interval ~0.6 s. Steady-state frame: 01 00 3c 03 7a 7a 34 3c
+
+   0.0  01 00 3c 03 79 79 34 3c   dec:   1   0  60   3 121 121  52  60
+  ...   (109 frames, all of the form 01 00 3c 0N 7X 7X 34 3c)
+  47.6  01 00 3c 03 7a 7a 34 3c   dec:   1   0  60   3 122 122  52  60
+  48.2  01 00 3c 03 79 79 34 3c   dec:   1   0  60   3 121 121  52  60
+  50.8  01 00 3c 02 7a 7a 34 3c   dec:   1   0  60   2 122 122  52  60
+  52.7  01 00 3c 03 7b 7b 34 3c   dec:   1   0  60   3 123 123  52  60
+  59.7  01 00 3c 03 7a 7a 34 3c   dec:   1   0  60   3 122 122  52  60
+
+byte : distinct values observed over 60 s
+  [0] CONST  n=  1  min=  1  max=  1  :: 01
+  [1] CONST  n=  1  min=  0  max=  0  :: 00
+  [2] CONST  n=  1  min= 60  max= 60  :: 3c
+  [3] VARIES n=  4  min=  1  max=  4  :: 01 02 03 04
+  [4] VARIES n=  3  min=121  max=123  :: 79 7a 7b
+  [5] VARIES n=  3  min=121  max=123  :: 79 7a 7b
+  [6] CONST  n=  1  min= 52  max= 52  :: 34
+  [7] CONST  n=  1  min= 60  max= 60  :: 3c
+
+Notes:
+- [4] and [5] track each other exactly and sit at 121-123, which matches
+  Mexican 127 V nominal mains sagging under load. Input / output voltage.
+- [3] drifts 1-4 with no load change. Load percent on a near-idle 900 W UPS.
+- [6] = 52 constant. Battery. 26.0 V on a 24 V bank if the unit is 0.5 V, or
+  a charge percentage. UNRESOLVED without a discharge run.
+- [1] = 0 throughout while healthy on mains. Status byte candidate.
+- Field meanings above are HYPOTHESES from a single mains-OK state. They are
+  only confirmed by the AC-loss run — see docs/protocol.md.

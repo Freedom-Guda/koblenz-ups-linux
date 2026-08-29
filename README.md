@@ -2,7 +2,11 @@
 
 Linux monitoring driver for **Koblenz** UPS units that ship with the Windows-only Protek monitoring software and don't speak any standard UPS protocol (HID-PDC, Megatec/Q1, Voltronic, etc.).
 
-**Status: pre-alpha — reverse engineering in progress.** The driver doesn't exist yet. This repo currently contains a full diagnosis of *why* Network UPS Tools (NUT) cannot drive these devices and a plan for reverse-engineering the proprietary Protek USB protocol via Wireshark + USBPcap in a Windows VM.
+**Status: alpha — the protocol is decoded, the driver works, and on-battery detection is confirmed against a real power cut.** Polling, JSON state file and systemd unit are done and tested on a 15007 USB/R.
+
+What is *not* solved: the UPS's battery gauge pins at ~100% for the entire time it is running on battery, and the low-battery status bit has not been identified yet. So this will reliably tell you the power is out — but it cannot yet tell you how long you have left, and you should not wire it to an automatic shutdown. See [`docs/state-file.md`](docs/state-file.md).
+
+No Windows VM was needed in the end — the UPS answers raw `hidraw` writes directly from Linux.
 
 ## The problem
 
@@ -13,17 +17,41 @@ Koblenz line-interactive UPSes sold in Latin America (15007 USB/R confirmed, oth
 - Reports: 8-byte INPUT, 5-byte OUTPUT
 - Manufacturer string: `Koblenz Electric` · Product string: `Koblenz UPS`
 
-The device returns its firmware version string to every Megatec/Voltronic/krauler-style query and nothing to anything else. The bundled "Protek" Windows app uses an undocumented 5-byte OUTPUT report to poll, and decodes an 8-byte INPUT response with unknown field layout.
+The device implements no standard protocol at all. It echoes any Megatec/Voltronic/krauler-style query straight back, which NUT then misparses. What it actually speaks is a single vendor opcode: write `0x01` in a 5-byte OUTPUT report, read an 8-byte binary status frame. See [`docs/protocol.md`](docs/protocol.md).
 
 Result: on Linux, the USB port is effectively decorative. Power outages cause dirty shutdowns on any host without its own battery.
 
+## Quick start
+
+```bash
+sudo cp configs/62-nut-koblenz.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger
+
+driver/koblenz_ups.py            # one reading, as JSON on stdout
+```
+
+To run it continuously:
+
+```bash
+sudo install -D driver/koblenz_ups.py /usr/local/lib/koblenz-ups/koblenz_ups.py
+sudo cp driver/koblenz-ups.service /etc/systemd/system/
+sudo systemctl enable --now koblenz-ups
+cat /run/koblenz-ups.json
+```
+
+Python 3 standard library only — no pip, no dependencies.
+
 ## What's in this repo
 
-- **`CLAUDE.md`** — full reverse-engineering plan, intended for AI-assisted continuation but readable by humans
-- **`evidence/`** — proof that no existing driver works (NUT logs, HID descriptor dumps, lsusb output)
-- **`configs/62-nut-koblenz.rules`** — udev rule granting the `nut` group access to the hidraw + USB bus node (drop in to `/etc/udev/rules.d/`)
-- **`docs/`** — once Phase 2 (decoding) is done, the protocol spec will live here
-- **`driver/`** — Phase 3, not yet written
+- **`driver/koblenz_ups.py`** — the driver. Auto-discovers the hidraw node, polls, writes an atomic JSON state file
+- **`driver/koblenz-ups.service`** — hardened systemd unit
+- **`docs/protocol.md`** — the decoded wire protocol, with confidence levels per field
+- **`docs/state-file.md`** — JSON schema, and the two checks any consumer must make before acting on it
+- **`tools/record-transition.py`** — logs byte-level changes across a UPS state change; used to finish the decode
+- **`tests/`** — decoder unit tests, no hardware needed (`python3 -m unittest discover -s tests`)
+- **`evidence/`** — raw probe logs, HID descriptor dumps, and the record of every NUT driver that failed
+- **`configs/62-nut-koblenz.rules`** — udev rule granting the `nut` group access to the hidraw + USB bus node
+- **`vm/`** — the Windows/USBPcap capture rig. Unused, kept as a fallback
 
 ## Affected models (suspected)
 
@@ -40,20 +68,26 @@ Models known to ship Protek (per Koblenz Mexico site):
 
 ## How to help
 
-The bottleneck is the Wireshark/USBPcap capture session. If you own one of these UPSes:
+Everything left needs a UPS you are willing to run down on battery. If you own
+one of these:
 
-1. Install Protek in a Windows VM with USB passthrough of the UPS
-2. Capture with Wireshark+USBPcap during: idle, mains-loss, low-battery
-3. Upload the `.pcapng` files (or a diff summary) to a GitHub issue here
+1. Run `tools/record-transition.py mine.log`
+2. Pull the mains plug and **leave it until the UPS's own low-battery alarm
+   sounds**, then plug it back in
+3. Open an issue here with the log
 
-See `CLAUDE.md` § "The plan" for step-by-step.
+The short outage is already done — what is missing is a full discharge, which
+is the only thing that can reveal the low-battery bit and whether any byte
+tracks remaining runtime. That is what stands between this and a safe automatic
+shutdown. Readings from other Koblenz models are equally welcome; they confirm
+how far the protocol generalises.
 
 ## What this is NOT
 
-- Not a NUT driver (yet) — eventual upstream submission planned but Phase 4
+- Not a NUT driver (yet) — eventual upstream submission is still planned
 - Not a fork of NUT
 - Not affiliated with Koblenz Electrica
-- Not a guarantee — the Koblenz protocol may turn out to be more complex than expected
+- Not yet proven across a real power cut — see `decode_verified` in `docs/state-file.md` before wiring this to an automatic shutdown
 
 ## License
 

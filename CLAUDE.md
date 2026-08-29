@@ -8,9 +8,55 @@ Reverse-engineer the proprietary USB protocol used by **Koblenz UPS units** (spe
 
 Origin: a maya-host laptop with no battery is plugged into one of these UPSes. When mains drops, the UPS keeps power up — but we have no way to detect it because Koblenz's "Protek" software is Windows-only and the protocol is undocumented. NUT cannot drive it (see `evidence/`).
 
-## Status: BLOCKED on reverse-engineering capture
+## Status: protocol decoded, driver working, one confirmation run outstanding
 
-What's done: full diagnosis of why no existing driver works. What's not done: the actual USB protocol capture and driver code.
+**2026-08-29 — the Windows VM route turned out to be unnecessary.** With the UPS
+plugged into this host, the device answered raw `hidraw` probing directly. The
+protocol was recovered in an afternoon of black-box probing on Linux. Phases 1
+and 2 of the plan below are done; Phase 3 is done; the `vm/` rig is now a
+fallback, not the path.
+
+What works now:
+
+- `driver/koblenz_ups.py` — polls opcode `0x01`, decodes the 8-byte frame,
+  writes an atomic JSON state file. Stdlib only. Verified against the real UPS.
+- `driver/koblenz-ups.service` — hardened systemd unit
+- `docs/protocol.md` — the wire format, with a confidence level per field
+- `docs/state-file.md` — JSON schema and consumer contract
+- `tools/record-transition.py` — byte-level change recorder for the AC-loss run
+- `tests/` — 9 decoder tests, no hardware needed. All passing.
+
+**The AC-loss run is done** (2026-08-29, `evidence/captures/03-mains-loss.log`:
+44 s mains, 44 s battery, restore). It confirmed status bit 0 = on battery,
+byte 4 = input voltage (123 → 0), byte 5 = output voltage (held at 120 by the
+inverter). It also **disproved** the original guess that byte 2 was input
+frequency — on restore that byte dropped to 31 and climbed monotonically as the
+UPS recharged, so it is a battery charge gauge. `DECODE_VERIFIED` is now `True`.
+
+**What is still open — and why no shutdown rule exists yet:**
+
+1. **The low-battery bit is unidentified.** Only bit 0 of byte 1 has ever been
+   seen set. Needs a discharge down to the UPS's own low-battery alarm.
+2. **The battery gauge is useless during an outage.** Byte 2 pins at ~100 for
+   the whole discharge and only moves on mains. The driver exposes
+   `battery_percent_valid` for exactly this reason.
+3. **Byte 6 is unexplained** — steady 52 on mains, noisy 28-58 on battery.
+
+So there is currently nothing trustworthy for a `poweroff` rule to fire on. The
+run that would fix that:
+
+```bash
+tools/record-transition.py evidence/captures/04-low-battery.log
+# unplug, leave it until the UPS's low-battery alarm sounds, then replug
+```
+
+### Safety note for future sessions
+
+An opcode sweep over `0x00`-`0x50` was run to find the status command. It was
+**deliberately stopped there rather than continued to `0xFF`**, because an
+unknown opcode on a UPS may be "turn the output off" and the UPS was powering a
+live machine. Do not resume that sweep against a UPS you care about. Opcode
+`0x01` is all the monitoring needs.
 
 ## The device
 
@@ -40,56 +86,30 @@ Already tested, do not retry:
 
 Conclusion: **the USB protocol is fully proprietary** and only the Koblenz Protek Windows app knows how to encode the OUTPUT report to elicit useful data on the INPUT report.
 
-## The plan (reverse engineering)
+## The plan
 
-### Phase 1 — Capture (the hard, manual part)
+### Phases 1 & 2 — Capture and decode — DONE (not as planned)
 
-1. **Get Protek 4.2.1** (the Windows installer). Sources:
-   - Direct from Koblenz support: <https://www.koblenz.com.mx> contact form, ask for installer for model 15007
-   - Third-party archive (verify checksum if possible): <https://koblenz-protek-software.software.informer.com/4.0/> — note: software.informer wraps downloads in an adware launcher; always scan with `clamscan` after extraction
-   - May have come on a CD/USB with the UPS
-2. **Set up a Windows 10/11 VM**. KVM/QEMU is easiest on this Linux host (`virt-manager`). Allocate 4GB RAM, 30GB disk.
-3. **USB-passthrough the UPS** to the VM. In `virt-manager`: VM details → Add Hardware → USB Host Device → select `0000:0003 Koblenz Electric Koblenz UPS`. The host must not be running NUT against it at the same time (this project's setup already has NUT stopped — verify with `systemctl status nut-server`).
-4. **Inside the VM**:
-   - Install Protek 4.2.1 — accept its driver install
-   - Install **Wireshark** with **USBPcap** capture component checked during install
-   - Reboot VM (USBPcap needs it)
-5. **Capture sessions** — save each as a `.pcapng` in `evidence/captures/`:
-   - `01-idle-poll.pcapng` — start Wireshark on the USBPcap interface for the bus the UPS is on, let Protek run for 60 seconds while AC is healthy
-   - `02-mains-loss.pcapng` — start capture, then unplug the UPS from the wall (UPS keeps running on battery, Protek should announce it). Capture ~30s.
-   - `03-mains-restored.pcapng` — capture, plug UPS back in, ~30s
-   - `04-low-battery.pcapng` — unplug, let battery run down past the low-battery threshold (may take 5-20 min depending on load). Capture the whole thing. Re-plug when it warns.
-   - `05-self-test.pcapng` — if Protek exposes a manual self-test button, trigger it while capturing
+The original plan was a Windows 10 VM running Protek with USBPcap capture, then
+diffing pcaps. None of that was needed. Direct `hidraw` probing from Linux found
+that the device echoes unknown opcodes and answers opcode `0x01` with a fixed
+binary status frame. See `docs/protocol.md` and `evidence/captures/`.
 
-### Phase 2 — Decode
+The `vm/` rig is kept intact as a fallback: if the mains-loss run turns out to be
+ambiguous, watching what Protek does during a real outage would settle it.
 
-6. **Filter pcaps in Wireshark** to `usb.dst == "host"` (UPS-to-host packets) and `usb.src == "host"` (host-to-UPS commands). Look for:
-   - The OUTPUT report Protek sends to poll (usually one repeated packet, e.g., every 1-2s)
-   - The INPUT report the UPS returns (8 bytes, one of which has to be an "on battery" flag)
-7. **Diff** byte-by-byte between `01-idle-poll` and `02-mains-loss` — the byte(s) that change are the status flags. Then between `02` and `04` to find the battery-percent byte (should decrement monotonically).
-8. Document the decoded layout in `docs/protocol.md`. Likely fields (typical for cheap line-interactive UPSes):
-   - 1 status byte (bits: on_battery, low_battery, AVR_active, fault, etc.)
-   - 1 battery percent byte (0-100)
-   - 1 load percent byte (0-100)
-   - 2 bytes input voltage (little-endian, 0.1V units)
-   - 2 bytes output voltage
-   - 1 byte temperature or frequency
+### Phase 3 — Driver — DONE
 
-### Phase 3 — Driver
+`driver/koblenz_ups.py`, `driver/koblenz-ups.service`, `docs/state-file.md` and
+`tests/` all exist and are verified against the real UPS on mains. The driver
+auto-discovers the hidraw node by `HID_NAME`, writes the state file atomically,
+and exits non-zero on any UPS error rather than publishing a stale reading.
 
-9. Write `driver/koblenz_ups.py`:
-   - Opens `/dev/hidraw6` (or auto-discovers via `/sys/class/hidraw/*/device/uevent` matching `HID_NAME=Koblenz*`)
-   - Writes the decoded OUTPUT poll command (5 bytes from Phase 2)
-   - Reads the 8-byte INPUT response
-   - Parses fields per `docs/protocol.md`
-   - Writes JSON to `/var/run/koblenz-ups.json` (or `~/.local/state/koblenz-ups.json` for non-root) every N seconds
-   - Returns non-zero on any read error so a supervisor can restart it
-10. Add a systemd unit (`driver/koblenz-ups.service`) that runs it as the `nut` group (so it can read hidraw — keep the udev rule from `configs/62-nut-koblenz.rules`).
-11. Document JSON schema in `docs/state-file.md`.
+Remaining: flip `DECODE_VERIFIED` once the mains-loss run is recorded.
 
 ### Phase 4 — Integration (optional, host-specific)
 
-12. On maya-host: add a slow-check rule to `~/.local/bin/pc-health-monitor.sh` that reads the JSON state file. On `on_battery=true`: ntfy alert. On `low_battery=true` OR `battery_pct<20`: `systemctl poweroff`. See `~/.claude/projects/-home-maya/memory/project_pc-health-monitor.md` for the host's existing pattern.
+12. On maya-host: add a slow-check rule to `~/.local/bin/pc-health-monitor.sh` that reads the JSON state file. On `on_battery=true`: ntfy alert. See `~/.claude/projects/-home-maya/memory/project_pc-health-monitor.md` for the host's existing pattern. **Do not wire up the `systemctl poweroff` rule until `decode_verified` is true** — and note there is no `low_battery` or `battery_pct` field yet, deliberately, because byte 6's unit is still unknown.
 13. Optionally wrap the Python driver as a NUT `dummy-ups` data feeder and submit upstream to NUT (`networkupstools/nut`) — would let other Koblenz owners use NUT natively.
 
 ## Constraints / preferences
@@ -119,22 +139,28 @@ koblenz-ups-linux/
 │   └── 62-nut-koblenz.rules  ← udev rule (sets hidraw6 + USB bus node group=nut)
 ├── docs/
 │   ├── hid-descriptor.md     ← decoded HID descriptor (proves it's vendor-defined)
-│   ├── protocol.md           ← (TBD Phase 2) decoded byte layout
-│   └── state-file.md         ← (TBD Phase 3) driver JSON schema
+│   ├── protocol.md           ← decoded byte layout + per-field confidence
+│   └── state-file.md         ← driver JSON schema + consumer contract
 ├── evidence/
 │   ├── README.md             ← what each file is and how it was captured
 │   ├── nut-driver-attempts.md← summary of all 8 NUT driver tests
 │   ├── usb-enumeration.txt   ← lsusb/dmesg/hidraw entries for the device
-│   └── captures/             ← (TBD) .pcapng files from Phase 1
-└── driver/
-    ├── koblenz_ups.py        ← (TBD Phase 3)
-    └── koblenz-ups.service   ← (TBD Phase 3)
+│   └── captures/             ← hidraw probe logs + the probe scripts
+├── driver/
+│   ├── koblenz_ups.py        ← the driver
+│   └── koblenz-ups.service   ← systemd unit
+├── tools/
+│   └── record-transition.py  ← byte-change recorder for the AC-loss run
+├── tests/
+│   └── test_koblenz_ups.py   ← decoder tests, no hardware needed
+└── vm/                       ← Windows/USBPcap rig — unused fallback
 ```
 
 ## What to do if you (future Claude) are dropped in here cold
 
 1. Read this file top to bottom.
 2. Read `evidence/nut-driver-attempts.md` so you don't re-test what's already failed.
-3. Check `evidence/captures/` — if it's empty, the user hasn't done the Windows VM capture yet. Don't fake the protocol; either help them set up the capture or tell them you can't proceed without it.
-4. If captures exist, jump to Phase 2.
-5. Never claim the driver works without testing it against the actual UPS on a real AC→battery transition. Half-working UPS code in a 24/7 server is worse than no code.
+3. Read `docs/protocol.md`. The protocol is decoded — do not re-derive it, and do not go near the Windows VM.
+4. Check whether `evidence/captures/03-mains-loss.log` exists. If it does not, the confirmation run still hasn't happened and `DECODE_VERIFIED` must stay `False`. Don't guess the status bits to make the field list look complete.
+5. Never run an opcode sweep against a live UPS (see the safety note above).
+6. Never claim the driver is fully verified without a real AC→battery transition. Half-working UPS code in a 24/7 server is worse than no code.

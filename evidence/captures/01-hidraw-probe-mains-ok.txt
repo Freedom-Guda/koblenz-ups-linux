@@ -1,0 +1,46 @@
+# Direct hidraw probe of Koblenz 15007 USB/R — 2026-08-29
+# Host: duck's Mint 22.3 PC. UPS on mains, healthy, light load.
+# Method: open /dev/hidraw6 O_RDWR, write 6 bytes (report id 0x00 + 5-byte OUTPUT
+# report), read the 8-byte INPUT report from the interrupt IN endpoint.
+#
+# NO Windows VM / USBPcap capture was needed. The device answers raw hidraw
+# directly. Phase 1 of the original plan is obsolete.
+
+## Passive listen (3 s, no command written)
+0 packets — confirms the UPS sends no unsolicited INPUT reports. It is
+strictly request/response.
+
+## Candidate 5-byte OUTPUT reports
+out=00 00 00 00 00  -> 00 00 00 00 00 7a 00 00
+out=01 00 00 00 00  -> 01 00 3c 00 79 79 34 3c   <-- NOT an echo
+out=ff ff ff ff ff  -> ff ff ff ff ff 79 34 3c
+out=51 31 0d 00 00  -> 51 31 0d 00 00 7a 34 3c   ("Q1\r")
+out=51 31 0d 20 20  -> 51 31 0d 20 20 7b 34 3c
+out=51 53 0d 00 00  -> 51 53 0d 00 00 7b 34 3c   ("QS\r")
+out=51 0d 00 00 00  -> 51 0d 00 00 00 7a 34 3c
+out=44 0d 00 00 00  -> 44 0d 00 00 00 79 34 3c
+out=46 0d 00 00 00  -> 46 0d 00 00 00 79 34 3c
+out=49 0d 00 00 00  -> 49 0d 00 00 00 7a 34 3c
+out=4d 0d 00 00 00  -> 4d 0d 00 00 00 79 34 3c
+out=54 0d 00 00 00  -> 54 0d 00 00 00 7b 34 3c
+out=53 0d 00 00 00  -> 53 0d 00 00 00 7b 34 3c
+out=01 02 03 04 05  -> 01 00 3c 00 7a 7a 34 3c   <-- NOT an echo
+out=80 00 00 00 00  -> 80 00 00 00 00 79 34 3c
+out=aa 00 00 00 00  -> aa 00 00 00 00 7a 34 3c
+out=55 00 00 00 00  -> 55 00 00 00 00 79 34 3c
+
+## Reading
+Every OUTPUT report gets an 8-byte INPUT report back. For unrecognised
+commands the firmware ECHOES the 5 bytes you sent into reply[0:5] and leaves
+reply[5:8] holding the tail of the last real response (stale). Only byte 0 is
+the opcode; bytes 1-4 of the OUTPUT report are ignored.
+
+Opcode 0x01 is the status poll. Its reply is a full 8-byte frame and is NOT an
+echo — compare `01 00 00 00 00 -> 01 00 3c 00 79 …` and
+`01 02 03 04 05 -> 01 00 3c 00 7a …`: identical apart from live readings, so
+the payload bytes we sent were discarded.
+
+This also explains the old blazer_usb/krauler result documented in
+nut-driver-attempts.md. Those drivers issue Megatec ASCII ("Q1\r" etc). The
+firmware does not implement Megatec at all — it just echoes the ASCII back,
+which NUT then misreads.

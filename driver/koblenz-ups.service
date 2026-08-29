@@ -1,0 +1,32 @@
+[Unit]
+Description=Koblenz UPS monitor
+Documentation=https://github.com/duck/koblenz-ups-linux
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/koblenz-ups/koblenz_ups.py --daemon --out /run/koblenz-ups.json --interval 5
+# hidraw access comes from configs/62-nut-koblenz.rules, which puts the node in
+# the 'nut' group. No root needed beyond that.
+User=nut
+Group=nut
+Restart=always
+RestartSec=10
+
+# The driver only reads one hidraw node and writes one JSON file.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RuntimeDirectory=koblenz-ups
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
