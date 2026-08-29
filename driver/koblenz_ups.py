@@ -53,7 +53,7 @@ DECODE_VERIFIED = True
 
 READ_TIMEOUT_S = 1.0
 DEFAULT_INTERVAL_S = 5.0
-DEFAULT_STATE_PATH = "/run/koblenz-ups.json"
+DEFAULT_STATE_PATH = "/run/koblenz-ups/state.json"
 
 
 class UPSError(Exception):

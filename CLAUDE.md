@@ -8,7 +8,7 @@ Reverse-engineer the proprietary USB protocol used by **Koblenz UPS units** (spe
 
 Origin: a maya-host laptop with no battery is plugged into one of these UPSes. When mains drops, the UPS keeps power up — but we have no way to detect it because Koblenz's "Protek" software is Windows-only and the protocol is undocumented. NUT cannot drive it (see `evidence/`).
 
-## Status: protocol decoded, driver working, one confirmation run outstanding
+## Status: protocol decoded, driver + timed shutdown deployed; runtime unmeasured
 
 **2026-08-29 — the Windows VM route turned out to be unnecessary.** With the UPS
 plugged into this host, the device answered raw `hidraw` probing directly. The
@@ -33,7 +33,7 @@ inverter). It also **disproved** the original guess that byte 2 was input
 frequency — on restore that byte dropped to 31 and climbed monotonically as the
 UPS recharged, so it is a battery charge gauge. `DECODE_VERIFIED` is now `True`.
 
-**What is still open — and why no shutdown rule exists yet:**
+**What is still open — and why the shutdown rule is a timer, not a battery rule:**
 
 1. **The low-battery bit is unidentified.** Only bit 0 of byte 1 has ever been
    seen set. Needs a discharge down to the UPS's own low-battery alarm.
@@ -42,8 +42,9 @@ UPS recharged, so it is a battery charge gauge. `DECODE_VERIFIED` is now `True`.
    `battery_percent_valid` for exactly this reason.
 3. **Byte 6 is unexplained** — steady 52 on mains, noisy 28-58 on battery.
 
-So there is currently nothing trustworthy for a `poweroff` rule to fire on. The
-run that would fix that:
+So there is nothing trustworthy for a *battery-level* `poweroff` rule to fire on;
+the deployed rule is therefore a plain time delay (see Phase 4). The run that
+would let it become a real low-battery rule:
 
 ```bash
 tools/record-transition.py evidence/captures/04-low-battery.log
@@ -107,10 +108,38 @@ and exits non-zero on any UPS error rather than publishing a stale reading.
 
 Remaining: flip `DECODE_VERIFIED` once the mains-loss run is recorded.
 
-### Phase 4 — Integration (optional, host-specific)
+### Phase 4 — Integration — DONE (2026-08-29)
 
-12. On maya-host: add a slow-check rule to `~/.local/bin/pc-health-monitor.sh` that reads the JSON state file. On `on_battery=true`: ntfy alert. See `~/.claude/projects/-home-maya/memory/project_pc-health-monitor.md` for the host's existing pattern. **Do not wire up the `systemctl poweroff` rule until `decode_verified` is true** — and note there is no `low_battery` or `battery_pct` field yet, deliberately, because byte 6's unit is still unknown.
-13. Optionally wrap the Python driver as a NUT `dummy-ups` data feeder and submit upstream to NUT (`networkupstools/nut`) — would let other Koblenz owners use NUT natively.
+12. **Done.** `pc-health-monitor` reads the state file every minute (not in its
+    slow checks — an outage has to surface immediately). CRIT on `on_battery`,
+    WARN if the reading goes stale, silent if the file is absent. Knobs are
+    `UPS_CHECK` / `UPS_STATE_FILE` / `UPS_STALE_S` in that repo's `config/config`,
+    and its `CLAUDE.md` now declares this the *only* power-alerting path on the host.
+13. Still open: wrap as a NUT `dummy-ups` feeder and submit upstream.
+
+**Shutdown is wired, on a timer.** `driver/koblenz_shutdown.py` +
+`koblenz-ups-shutdown.service`, installed by `install.sh`. `decode_verified` is
+true, so the gate in the note above is satisfied — but there is still no
+`low_battery` field, so the rule is a **time delay** (default 10 min), which is
+what `docs/state-file.md` recommends as the interim. That default is a GUESS.
+Nobody has measured this UPS's real runtime; at ~4% load it is likely far longer.
+The discharge run in "What is still open" would fix both that and the missing
+low-battery bit, and is the single highest-value thing left in this project.
+
+Design notes worth keeping:
+- Once the countdown latches, **losing contact with the UPS does not cancel it**.
+  Going blind mid-outage is not evidence power returned; failing toward a clean
+  shutdown beats failing toward a dirty one.
+- It refuses to act at all on `decode_verified: false`.
+- On maya-host, NUT is disabled entirely (`nut-monitor`, `nut-server`,
+  `nut-driver-enumerator`) so there is exactly one power watchdog.
+
+**Install gotcha, already fixed:** the unit sets `RuntimeDirectory=koblenz-ups`
+but the driver originally wrote `/run/koblenz-ups.json` — a file directly in
+`/run`, which is root-owned `drwxr-xr-x`, so `User=nut` got `EACCES` on every
+start and the service restart-looped. The state file now lives at
+`/run/koblenz-ups/state.json`, inside the RuntimeDirectory. Do not move it back
+to `/run` without also dropping the unprivileged `User=nut` hardening.
 
 ## Constraints / preferences
 

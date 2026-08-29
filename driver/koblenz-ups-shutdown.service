@@ -1,0 +1,28 @@
+[Unit]
+Description=Koblenz UPS clean-shutdown supervisor
+Documentation=https://github.com/Freedom-Guda/koblenz-ups-linux
+# Wants, not Requires: if the monitor dies this must keep running, because a
+# latched countdown has to survive losing sight of the UPS (see koblenz_shutdown.py).
+Wants=koblenz-ups.service
+After=koblenz-ups.service
+
+[Service]
+Type=simple
+# Runs as root: it has to be able to power the machine off.
+# --grace-minutes is a CONSERVATIVE GUESS until someone runs this box down on
+# battery and measures the real runtime. Raise it once that number is known.
+ExecStart=/usr/local/lib/koblenz-ups/koblenz_shutdown.py \
+  --state /run/koblenz-ups/state.json \
+  --grace-minutes 10 \
+  --poll-seconds 10
+Restart=always
+RestartSec=10
+
+# Deliberately NOT sandboxed the way koblenz-ups.service is: this needs to reach
+# systemd's poweroff path and the desktop bus for the warning popup.
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+
+[Install]
+WantedBy=multi-user.target

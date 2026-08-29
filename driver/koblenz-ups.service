@@ -1,13 +1,16 @@
 [Unit]
 Description=Koblenz UPS monitor
-Documentation=https://github.com/duck/koblenz-ups-linux
+Documentation=https://github.com/Freedom-Guda/koblenz-ups-linux
 After=multi-user.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/lib/koblenz-ups/koblenz_ups.py --daemon --out /run/koblenz-ups.json --interval 5
+ExecStart=/usr/local/lib/koblenz-ups/koblenz_ups.py --daemon --out /run/koblenz-ups/state.json --interval 5
 # hidraw access comes from configs/62-nut-koblenz.rules, which puts the node in
 # the 'nut' group. No root needed beyond that.
+# The state file MUST live under the RuntimeDirectory below: /run itself is
+# root-owned drwxr-xr-x, so User=nut cannot create a file directly in it. The
+# original --out /run/koblenz-ups.json failed with EACCES on every start.
 User=nut
 Group=nut
 Restart=always

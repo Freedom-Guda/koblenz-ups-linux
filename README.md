@@ -4,7 +4,9 @@ Linux monitoring driver for **Koblenz** UPS units that ship with the Windows-onl
 
 **Status: alpha — the protocol is decoded, the driver works, and on-battery detection is confirmed against a real power cut.** Polling, JSON state file and systemd unit are done and tested on a 15007 USB/R.
 
-What is *not* solved: the UPS's battery gauge pins at ~100% for the entire time it is running on battery, and the low-battery status bit has not been identified yet. So this will reliably tell you the power is out — but it cannot yet tell you how long you have left, and you should not wire it to an automatic shutdown. See [`docs/state-file.md`](docs/state-file.md).
+What is *not* solved: the UPS's battery gauge pins at ~100% for the entire time it is running on battery, and the low-battery status bit has not been identified yet. So this will reliably tell you the power is out — but it cannot tell you how long you have left. See [`docs/state-file.md`](docs/state-file.md).
+
+Because of that, the clean-shutdown supervisor shipped here fires on a **time delay**, not on a battery reading: it powers the host down N minutes after mains loss. That is the interim option `docs/state-file.md` recommends, and N is a guess until someone runs their own hardware down on battery and measures it. Do not treat the default as a measured number.
 
 No Windows VM was needed in the end — the UPS answers raw `hidraw` writes directly from Linux.
 
@@ -33,10 +35,21 @@ driver/koblenz_ups.py            # one reading, as JSON on stdout
 To run it continuously:
 
 ```bash
-sudo install -D driver/koblenz_ups.py /usr/local/lib/koblenz-ups/koblenz_ups.py
-sudo cp driver/koblenz-ups.service /etc/systemd/system/
-sudo systemctl enable --now koblenz-ups
-cat /run/koblenz-ups.json
+sudo ./install.sh                # monitor + time-based clean shutdown
+sudo ./install.sh --no-shutdown  # monitor only: alerts, never powers off
+cat /run/koblenz-ups/state.json
+```
+
+`install.sh` is idempotent and refuses to enable anything until it has taken a
+real reading from the UPS. Set the grace period in
+`driver/koblenz-ups-shutdown.service` (`--grace-minutes`, default 10).
+
+Check the shutdown logic without pulling the plug:
+
+```bash
+/usr/local/lib/koblenz-ups/koblenz_shutdown.py --check
+# or dry-run the whole countdown against a synthetic state file:
+driver/koblenz_shutdown.py --state /tmp/fake.json --grace-minutes 0.5 --dry-run
 ```
 
 Python 3 standard library only — no pip, no dependencies.
@@ -45,6 +58,9 @@ Python 3 standard library only — no pip, no dependencies.
 
 - **`driver/koblenz_ups.py`** — the driver. Auto-discovers the hidraw node, polls, writes an atomic JSON state file
 - **`driver/koblenz-ups.service`** — hardened systemd unit
+- **`driver/koblenz_shutdown.py`** — clean-shutdown supervisor: powers the host off N minutes after mains loss, cancels if power returns. Refuses to act on an unverified decode; once counting down, losing sight of the UPS does *not* cancel it (failing toward a clean shutdown beats failing toward a dirty one)
+- **`driver/koblenz-ups-shutdown.service`** — unit for the above, runs as root
+- **`install.sh`** — installs both, verifies the UPS answers first
 - **`docs/protocol.md`** — the decoded wire protocol, with confidence levels per field
 - **`docs/state-file.md`** — JSON schema, and the two checks any consumer must make before acting on it
 - **`tools/record-transition.py`** — logs byte-level changes across a UPS state change; used to finish the decode
@@ -87,7 +103,7 @@ how far the protocol generalises.
 - Not a NUT driver (yet) — eventual upstream submission is still planned
 - Not a fork of NUT
 - Not affiliated with Koblenz Electrica
-- Not yet proven across a real power cut — see `decode_verified` in `docs/state-file.md` before wiring this to an automatic shutdown
+- Not a runtime estimator — it cannot tell you how long the battery has left, which is exactly why the shutdown rule is a timer rather than a battery threshold
 
 ## License
 

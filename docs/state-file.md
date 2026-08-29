@@ -4,7 +4,7 @@
 poll. Writes are atomic (`tempfile` + `os.replace`), so a reader never sees a
 partial document and never needs to lock.
 
-Default path: `/run/koblenz-ups.json` (mode `0644`).
+Default path: `/run/koblenz-ups/state.json` (mode `0644`).
 
 ## Example
 
@@ -65,7 +65,7 @@ checks still apply:
 # Alert only on a fresh, verified, on-battery reading.
 python3 -c '
 import json, sys, time
-state = json.load(open("/run/koblenz-ups.json"))
+state = json.load(open("/run/koblenz-ups/state.json"))
 if time.time() - state["timestamp"] > 30:
     sys.exit("koblenz-ups: state file is stale")
 if state["on_battery"] and state["decode_verified"]:
