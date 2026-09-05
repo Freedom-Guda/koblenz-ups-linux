@@ -1,7 +1,11 @@
 [Unit]
 Description=Koblenz UPS monitor
 Documentation=https://github.com/Freedom-Guda/koblenz-ups-linux
-After=multi-user.target
+# Deliberately no After=multi-user.target: this unit is WantedBy that target,
+# and ordering it after the same target made a cycle that systemd broke by
+# DROPPING koblenz-ups-shutdown.service's start job at every boot. The
+# supervisor therefore never ran, and 2026-09-05 00:37 was a dirty poweroff
+# 3.5 min after mains loss. Restart=always covers an early start.
 
 [Service]
 Type=simple
